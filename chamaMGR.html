@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes" />
+    <title>Chama Merry‑Go‑Round</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+    <style>
+        :root { --primary: #1a7431; --primary-dark: #145a26; --bg: #f0f4f0; }
+        body { background: var(--bg); font-family: 'Segoe UI', system-ui, sans-serif; padding-bottom: 3rem; }
+        .card { border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.08); border: none; }
+        .card-header { background: white; border-bottom: 1px solid #e9ecef; font-weight: 600; border-radius: 16px 16px 0 0 !important; }
+        .btn-primary { background-color: var(--primary); border-color: var(--primary); }
+        .btn-primary:hover { background-color: var(--primary-dark); border-color: var(--primary-dark); }
+        .btn-success { background-color: #28a745; border-color: #28a745; }
+        .btn-success:hover { background-color: #1e7e34; border-color: #1e7e34; }
+        .display-number { font-size: 4rem; font-weight: 700; color: var(--primary); line-height: 1.2; }
+        .badge-status { font-size: 0.85rem; padding: 0.4rem 1rem; border-radius: 30px; }
+        .number-badge { font-size: 1.2rem; font-weight: 700; background: #e9ecef; padding: 0.2rem 0.8rem; border-radius: 30px; color: #1a7431; }
+        .admin-btn { background: #dc3545; color: white; border: none; border-radius: 30px; padding: 0.2rem 0.8rem; font-size: 0.8rem; font-weight: 600; transition: 0.2s; cursor: pointer; }
+        .admin-btn:hover { background: #b02a37; color: white; }
+        .admin-btn.logged-in { background: #28a745; }
+        .admin-btn.logged-in:hover { background: #1e7e34; }
+        @media (max-width: 576px) { .display-number { font-size: 3rem; } }
+    </style>
+</head>
+<body>
+<div class="container py-4">
+    <div class="text-center mb-4 position-relative">
+        <h1 class="display-6 fw-bold" style="color: var(--primary);">
+            <i class="bi bi-arrow-repeat me-2"></i>Chama Merry‑Go‑Round
+        </h1>
+        <p class="text-muted">Fair, transparent, and private number picking</p>
+        <button class="admin-btn position-absolute top-0 end-0 mt-2" id="adminToggleBtn">
+            <i class="bi bi-shield-lock me-1"></i> Admin
+        </button>
+    </div>
+    <div id="appContent"></div>
+    <div class="footer-credit mt-4 text-muted text-center">
+        <i class="bi bi-phone me-1"></i> Works on any device &bull; Data stored locally
+    </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+    // ─── CONSTANTS ──────────────────────────────────────────────────────────
+    const STORAGE_KEY = 'chama_data';
+    const ADMIN_PW_KEY = 'chama_admin_password';
+    const DEFAULT_PW = 'Yego1234.com';
+
+    // ─── STATE MANAGEMENT ──────────────────────────────────────────────────
+    function getDefaultState() {
+        return { totalPositions: 12, members: [], status: 'not_started', pickedCount: 0, availableNumbers: [], logs: [] };
+    }
+    function loadState() {
+        try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                const def = getDefaultState();
+                for (const key in def) if (!(key in parsed)) parsed[key] = def[key];
+                return parsed;
+            }
+        } catch (e) {}
+        return getDefaultState();
+    }
+    function saveState(state) { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+
+    // ─── ADMIN PASSWORD ────────────────────────────────────────────────────
+    function getAdminPassword() {
+        let pw = localStorage.getItem(ADMIN_PW_KEY);
+        if (!pw) { pw = DEFAULT_PW; localStorage.setItem(ADMIN_PW_KEY, pw); }
+        return pw;
+    }
+    function setAdminPassword(newPw) { localStorage.setItem(ADMIN_PW_KEY, newPw); }
+
+    let _isAdmin = false;
+    function isAdminLoggedIn() { return _isAdmin; }
+    function adminLogin(password) {
+        if (password === getAdminPassword()) { _isAdmin = true; return true; }
+        return false;
+    }
+    function adminLogout() { _isAdmin = false; renderApp(); }
+
+    // ─── HELPERS ──────────────────────────────────────────────────────────
+    function generateId() { return Date.now().toString(36) + Math.random().toString(36).substring(2, 6); }
+    function shuffleArray(arr) { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; }
+    function escapeHtml(str) { if (!str) return ''; const div = document.createElement('div'); div.textContent = str; return div.innerHTML; }
+
+    // ─── BUSINESS LOGIC ──────────────────────────────────────────────────
+    function initAvailableNumbers(state) {
+        const arr = []; for (let i = 1; i <= state.totalPositions; i++) arr.push(i);
+        state.availableNumbers = shuffleArray(arr);
+    }
+    function resetState() {
+        const state = getDefaultState();
+        const newTotal = parseInt(prompt('Enter total number of members (positions):', '12')) || 12;
+        state.totalPositions = Math.max(2, newTotal);
+        state.members = []; state.status = 'not_started'; state.pickedCount = 0; state.logs = [];
+        initAvailableNumbers(state);
+        saveState(state);
+        renderApp();
+    }
+    function addMember(state, name, phone) {
+        if (!name.trim() || !phone.trim()) return false;
+        if (state.members.some(m => m.phone === phone.trim())) return false;
+        state.members.push({ id: generateId(), name: name.trim(), phone: phone.trim(), number: null });
+        saveState(state); renderApp(); return true;
+    }
+    function removeMember(state, memberId) {
+        state.members = state.members.filter(m => m.id !== memberId);
+        saveState(state); renderApp();
+    }
+    function openPicking(state) {
+        if (state.members.length === 0) { alert('Add at least one member.'); return false; }
+        state.members.forEach(m => m.number = null);
+        state.pickedCount = 0; state.status = 'open';
+        initAvailableNumbers(state);
+        state.logs.push({ time: new Date().toISOString(), action: 'Admin opened picking' });
+        saveState(state); renderApp(); return true;
+    }
+    function closePicking(state) {
+        if (state.status !== 'open') return false;
+        state.status = 'closed';
+        state.logs.push({ time: new Date().toISOString(), action: 'Admin closed picking' });
+        saveState(state); renderApp(); return true;
+    }
+    function pickNumber(state, memberId) {
+        if (state.status !== 'open') { alert('Picking is not open.'); return null; }
+        const member = state.members.find(m => m.id === memberId);
+        if (!member) { alert('Member not found.'); return null; }
+        if (member.number !== null) { alert('You already picked.'); return null; }
+        if (state.availableNumbers.length === 0) { alert('No numbers left.'); return null; }
+        const index = Math.floor(Math.random() * state.availableNumbers.length);
+        const picked = state.availableNumbers.splice(index, 1)[0];
+        member.number = picked; state.pickedCount++;
+        state.logs.push({ time: new Date().toISOString(), action: `Member ${member.name} picked #${picked}` });
+        saveState(state); renderApp(); return picked;
+    }
+    function getMemberByPhone(state, phone) { return state.members.find(m => m.phone === phone.trim()); }
+    function getRemainingCount(state) { return state.availableNumbers.length; }
+    function getSortedResults(state) { return [...state.members].filter(m => m.number !== null).sort((a, b) => a.number - b.number); }
+    function getUnpickedMembers(state) { return state.members.filter(m => m.number === null); }
+
+    // ─── RENDER ──────────────────────────────────────────────────────────
+    function renderApp() {
+        const state = loadState();
+        const app = document.getElementById('appContent');
+        const admin = isAdminLoggedIn();
+        let html = '';
+
+        if (admin) {
+            html += `<div class="card mb-4">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                    <span><i class="bi bi-gear-fill me-2"></i>Admin Dashboard</span>
+                    <span>
+                        <button class="btn btn-sm btn-outline-danger" id="logoutAdminBtn">Logout</button>
+                        <button class="btn btn-sm btn-outline-danger ms-2" id="resetBtn">Reset System</button>
+                    </span>
+                </div>
+                <div class="card-body">
+                    <div class="row g-3">
+                        <div class="col-md-4"><div class="p-3 bg-light rounded-3 text-center"><div class="text-muted">Total Members</div><div class="display-6 fw-bold">${state.members.length}</div></div></div>
+                        <div class="col-md-4"><div class="p-3 bg-light rounded-3 text-center"><div class="text-muted">Picked</div><div class="display-6 fw-bold">${state.pickedCount}</div></div></div>
+                        <div class="col-md-4"><div class="p-3 bg-light rounded-3 text-center"><div class="text-muted">Remaining</div><div class="display-6 fw-bold">${getRemainingCount(state)}</div></div></div>
+                    </div>
+                    <div class="mt-3">
+                        <span class="badge-status bg-${state.status === 'open' ? 'success' : state.status === 'closed' ? 'secondary' : 'warning'} text-dark">
+                            Status: ${state.status.replace('_',' ').toUpperCase()}
+                        </span>
+                        <div class="mt-2">
+                            ${state.status === 'not_started' || state.status === 'closed' ? 
+                                `<button class="btn btn-primary" id="openPickingBtn"><i class="bi bi-play-fill"></i> Open Picking</button>` : 
+                                `<button class="btn btn-secondary" id="closePickingBtn"><i class="bi bi-stop-fill"></i> Close Picking</button>`
+                            }
+                        </div>
+                    </div>
+                    <hr />
+                    <h6 class="fw-bold"><i class="bi bi-person-plus me-2"></i>Add Member</h6>
+                    <div class="row g-2">
+                        <div class="col-md-4"><input type="text" class="form-control" id="memberName" placeholder="Full Name" /></div>
+                        <div class="col-md-4"><input type="text" class="form-control" id="memberPhone" placeholder="Phone Number" /></div>
+                        <div class="col-md-2"><button class="btn btn-success w-100" id="addMemberBtn"><i class="bi bi-plus-lg"></i> Add</button></div>
+                    </div>
+                    <hr />
+                    <h6 class="fw-bold"><i class="bi bi-list-ul me-2"></i>Members (${state.members.length})</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover">
+                            <thead><tr><th>Name</th><th>Phone</th><th>Number</th><th></th></tr></thead>
+                            <tbody>
+                                ${state.members.map(m => `
+                                    <tr>
+                                        <td>${escapeHtml(m.name)}</td>
+                                        <td>${escapeHtml(m.phone)}</td>
+                                        <td>${m.number !== null ? `<span class="number-badge">#${m.number}</span>` : '—'}</td>
+                                        <td><button class="btn btn-sm btn-outline-danger removeMemberBtn" data-id="${m.id}"><i class="bi bi-trash3"></i></button></td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                    <hr />
+                    <h6 class="fw-bold"><i class="bi bi-clock-history me-2"></i>Audit Logs</h6>
+                    <div style="max-height:200px; overflow-y:auto; font-size:0.9rem;">
+                        ${state.logs.slice().reverse().map(log => `
+                            <div class="border-bottom py-1"><small>${new Date(log.time).toLocaleString()}</small> — ${escapeHtml(log.action)}</div>
+                        `).join('') || '<div class="text-muted">No logs yet.</div>'}
+                    </div>
+                    <hr />
+                    <h6 class="fw-bold"><i class="bi bi-key me-2"></i>Change Admin Password</h6>
+                    <div class="row g-2">
+                        <div class="col-md-4"><input type="password" class="form-control" id="newPwInput" placeholder="New password" /></div>
+                        <div class="col-md-2"><button class="btn btn-outline-primary" id="changePwBtn">Update</button></div>
+                    </div>
+                </div>
+            </div>`;
+        }
+
+        html += `<div class="card">
+            <div class="card-header bg-white"><i class="bi bi-person-circle me-2"></i>Member Zone</div>
+            <div class="card-body">
+                ${state.status === 'not_started' ? `<div class="alert alert-info">The draw has not started yet. Please wait for the admin.</div>` :
+                  state.status === 'closed' ? `<div class="alert alert-secondary">Picking is closed. Final results are shown below.</div>` :
+                  `<div class="alert alert-success">Picking is open! Enter your phone to pick your number.</div>`}
+                <div class="row g-2 mb-3">
+                    <div class="col-md-6"><input type="text" class="form-control" id="memberLookupPhone" placeholder="Enter your phone number" /></div>
+                    <div class="col-md-3"><button class="btn btn-primary w-100" id="lookupBtn"><i class="bi bi-search"></i> Lookup</button></div>
+                </div>
+                <div id="memberInfo" class="mt-2"></div>
+                ${state.pickedCount > 0 || state.status === 'closed' ? `
+                <hr />
+                <h6 class="fw-bold"><i class="bi bi-trophy me-2"></i>Final Results (Order by Number)</h6>
+                <div class="table-responsive">
+                    <table class="table table-sm table-striped">
+                        <thead><tr><th>#</th><th>Member</th><th>Number</th></tr></thead>
+                        <tbody>
+                            ${getSortedResults(state).map((m, idx) => `
+                                <tr><td>${idx+1}</td><td>${escapeHtml(m.name)}</td><td><strong>#${m.number}</strong></td></tr>
+                            `).join('')}
+                            ${getUnpickedMembers(state).length > 0 && state.status === 'closed' ? `
+                                <tr><td colspan="3" class="text-muted">${getUnpickedMembers(state).length} member(s) did not pick.</td></tr>
+                            ` : ''}
+                        </tbody>
+                    </table>
+                </div>` : ''}
+            </div>
+        </div>`;
+
+        app.innerHTML = html;
+
+        // ─── Event binding ──────────────────────────────────────────────────
+        document.getElementById('adminToggleBtn').addEventListener('click', function() {
+            if (isAdminLoggedIn()) {
+                adminLogout();
+                this.innerHTML = '<i class="bi bi-shield-lock me-1"></i> Admin';
+                this.classList.remove('logged-in');
+            } else {
+                const pw = prompt('Enter admin password:');
+                if (pw !== null && adminLogin(pw)) {
+                    renderApp();
+                    const btn = document.getElementById('adminToggleBtn');
+                    btn.innerHTML = '<i class="bi bi-shield-check me-1"></i> Logout';
+                    btn.classList.add('logged-in');
+                } else if (pw !== null) alert('Incorrect password.');
+            }
+        });
+
+        const logoutBtn = document.getElementById('logoutAdminBtn');
+        if (logoutBtn) logoutBtn.addEventListener('click', function() {
+            adminLogout();
+            const btn = document.getElementById('adminToggleBtn');
+            btn.innerHTML = '<i class="bi bi-shield-lock me-1"></i> Admin';
+            btn.classList.remove('logged-in');
+        });
+
+        const resetBtn = document.getElementById('resetBtn');
+        if (resetBtn) resetBtn.addEventListener('click', function() {
+            if (confirm('Reset all data? This cannot be undone.')) resetState();
+        });
+
+        const openBtn = document.getElementById('openPickingBtn');
+        if (openBtn) openBtn.addEventListener('click', function() {
+            const state = loadState(); openPicking(state);
+        });
+
+        const closeBtn = document.getElementById('closePickingBtn');
+        if (closeBtn) closeBtn.addEventListener('click', function() {
+            const state = loadState(); closePicking(state);
+        });
+
+        const addBtn = document.getElementById('addMemberBtn');
+        if (addBtn) addBtn.addEventListener('click', function() {
+            const name = document.getElementById('memberName').value;
+            const phone = document.getElementById('memberPhone').value;
+            const state = loadState();
+            if (addMember(state, name, phone)) {
+                document.getElementById('memberName').value = '';
+                document.getElementById('memberPhone').value = '';
+                renderApp();
+            } else alert('Invalid input or duplicate phone.');
+        });
+
+        document.querySelectorAll('.removeMemberBtn').forEach(btn => {
+            btn.addEventListener('click', function() {
+                const id = this.dataset.id;
+                if (confirm('Remove this member?')) {
+                    const state = loadState();
+                    removeMember(state, id);
+                }
+            });
+        });
+
+        const changePwBtn = document.getElementById('changePwBtn');
+        if (changePwBtn) changePwBtn.addEventListener('click', function() {
+            const newPw = document.getElementById('newPwInput').value.trim();
+            if (newPw.length < 4) { alert('Password must be at least 4 characters.'); return; }
+            setAdminPassword(newPw);
+            alert('Admin password updated.');
+            document.getElementById('newPwInput').value = '';
+        });
+
+        const lookupBtn = document.getElementById('lookupBtn');
+        if (lookupBtn) lookupBtn.addEventListener('click', function() {
+            const phone = document.getElementById('memberLookupPhone').value.trim();
+            if (!phone) { document.getElementById('memberInfo').innerHTML = `<div class="alert alert-warning">Please enter your phone number.</div>`; return; }
+            const state = loadState();
+            const member = getMemberByPhone(state, phone);
+            const infoDiv = document.getElementById('memberInfo');
+            if (!member) { infoDiv.innerHTML = `<div class="alert alert-danger">No member found with that phone number.</div>`; return; }
+            if (member.number !== null) {
+                infoDiv.innerHTML = `<div class="alert alert-success"><i class="bi bi-check-circle-fill me-2"></i><strong>${escapeHtml(member.name)}</strong>, your number is <span class="display-number">#${member.number}</span></div>`;
+            } else if (state.status === 'open') {
+                infoDiv.innerHTML = `<div class="alert alert-info"><p><strong>${escapeHtml(member.name)}</strong>, you haven't picked yet.</p><button class="btn btn-success" id="pickBtn"><i class="bi bi-dice-5"></i> Pick My Number</button></div>`;
+                document.getElementById('pickBtn').addEventListener('click', function() {
+                    const state = loadState();
+                    const memberReload = getMemberByPhone(state, phone);
+                    if (!memberReload) return;
+                    const picked = pickNumber(state, memberReload.id);
+                    if (picked !== null) {
+                        renderApp();
+                        document.getElementById('memberLookupPhone').value = phone;
+                        document.getElementById('lookupBtn').click();
+                    }
+                });
+            } else {
+                infoDiv.innerHTML = `<div class="alert alert-secondary"><i class="bi bi-info-circle me-2"></i><strong>${escapeHtml(member.name)}</strong>, picking is not open at the moment.</div>`;
+            }
+        });
+
+        // Update admin button appearance
+        const adminBtn = document.getElementById('adminToggleBtn');
+        if (isAdminLoggedIn()) {
+            adminBtn.innerHTML = '<i class="bi bi-shield-check me-1"></i> Logout';
+            adminBtn.classList.add('logged-in');
+        } else {
+            adminBtn.innerHTML = '<i class="bi bi-shield-lock me-1"></i> Admin';
+            adminBtn.classList.remove('logged-in');
+        }
+    }
+
+    // ─── INIT ──────────────────────────────────────────────────────────────
+    let initState = loadState();
+    if (initState.members.length === 0) {
+        const demo = [
+            ['Isaac','0712345678'], ['Mary','0712345679'], ['John','0712345680'],
+            ['Ann','0712345681'], ['Peter','0712345682'], ['Grace','0712345683'],
+            ['Michael','0712345684'], ['Esther','0712345685'], ['James','0712345686'],
+            ['Susan','0712345687'], ['David','0712345688'], ['Ruth','0712345689']
+        ];
+        const total = initState.totalPositions;
+        for (let i = 0; i < Math.min(demo.length, total); i++) {
+            initState.members.push({ id: generateId(), name: demo[i][0], phone: demo[i][1], number: null });
+        }
+        initAvailableNumbers(initState);
+        saveState(initState);
+    }
+    if (!localStorage.getItem(ADMIN_PW_KEY)) localStorage.setItem(ADMIN_PW_KEY, DEFAULT_PW);
+
+    renderApp();
+    window.addEventListener('storage', function(e) {
+        if (e.key === STORAGE_KEY || e.key === ADMIN_PW_KEY) renderApp();
+    });
+    console.log('Chama system ready. Admin password: ' + getAdminPassword());
+</script>
+</body>
+</html>
